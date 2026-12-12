@@ -1,0 +1,42 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Lint hook script
+        run: bash -n hooks/crab-hook.sh install.sh uninstall.sh scripts/*.sh
+
+      - name: Hook smoke test
+        run: |
+          export CRABS_HOME=$(mktemp -d) CRABS_APP=/nonexistent
+          for ev in SessionStart UserPromptSubmit PreToolUse Stop; do
+            out=$(printf '{"session_id":"t","hook_event_name":"%s","cwd":"/tmp/p","tool_name":"Bash","tool_input":{"command":"ls"}}' "$ev" | hooks/crab-hook.sh)
+            [ -z "$out" ] || { echo "hook printed to stdout: $out"; exit 1; }
+          done
+          jq -e '.state == "done"' "$CRABS_HOME/sessions/t.json"
+
+      - name: Build universal app and package
+        run: scripts/package.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Crabs
+          path: dist/*.zip
+
+      - name: Publish release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/*.zip --title "Crabs $GITHUB_REF_NAME" --generate-notes

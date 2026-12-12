@@ -1,0 +1,326 @@
+import AppKit
+import QuartzCore
+
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    let store: SessionStore
+    let configURL: URL
+    var config: Config
+    private var configMTime: Date?
+    var crabs: [String: Crab] = [:]
+    var leaving: [Crab] = []
+    var timer: Timer?
+    var tick = 0
+    /// 间距随大小缩放（Clawd 宽 15 个像素单位）
+    var spacing: CGFloat { Sprites.unit * 20 }
+    var margin: CGFloat { Sprites.unit * 15 }   // 队首 Clawd 中心离对齐点的最小距离
+    var demo = false
+    /// 进程发现的结果（每 5 秒刷新一次）
+    private var discovered: [SessionRecord] = []
+    private var tabTitles: [String: String] = [:]
+    private var lastSoundAt: Date = .distantPast
+    private var statusMenu: StatusMenu?
+    /// 换边/换屏后让所有螃蟹直接瞬移到新位置
+    private var snapNextLayout = true
+
+    init(home: URL) {
+        store = SessionStore(dir: home.appendingPathComponent("sessions"))
+        configURL = home.appendingPathComponent("config.json")
+        config = Config.load(configURL)
+        configMTime = Self.mtime(configURL)
+        CrabView.setUnit(config.size.unit)
+    }
+
+    var screen: NSScreen? { config.targetScreen }
+
+    var geometry: EdgeGeometry? {
+        screen.map { EdgeGeometry(edge: config.edge, vf: $0.visibleFrame, local: CrabView.localSize) }
+    }
+
+    func applicationDidFinishLaunching(_ note: Notification) {
+        demo = CommandLine.arguments.contains("--demo")
+        statusMenu = StatusMenu(app: self)
+        rescan()
+        sync()
+        timer = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] _ in self?.frame() }
+        RunLoop.main.add(timer!, forMode: .common)
+        NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification,
+                                               object: nil, queue: .main) { [weak self] _ in self?.snapNextLayout = true }
+    }
+
+    private func frame() {
+        tick += 1
+        if tick % 100 == 0 { rescan() }               // 5s 扫一次空闲的 claude 进程和标签标题
+        if tick % 8 == 0 { sync() }                   // 0.4s 读一次状态
+        if tick % 20 == 0 {                           // 1s
+            autoMarkSeenIfLooking()
+            reloadConfigIfChanged()
+        }
+        guard let screen, let geo = geometry else { return }
+        let now = CACurrentMediaTime()
+        layout(geo)
+        crabs.values.forEach { $0.step(geo: geo, screen: screen, now: now) }
+        leaving.forEach { $0.step(geo: geo, screen: screen, now: now) }
+        leaving.removeAll { crab in
+            let done = crab.finishedLeaving(now: now)
+            if done { crab.close() }
+            return done
+        }
+    }
+
+    // MARK: 配置
+
+    func apply(_ new: Config) {
+        guard new != config else { return }
+        willChange(to: new)
+        config = new
+        config.save(configURL)
+        configMTime = Self.mtime(configURL)
+    }
+
+    private func reloadConfigIfChanged() {
+        let m = Self.mtime(configURL)
+        guard m != configMTime else { return }
+        configMTime = m
+        let new = Config.load(configURL)
+        willChange(to: new)
+        config = new
+    }
+
+    private func willChange(to new: Config) {
+        if new.edge != config.edge || new.screen != config.screen || new.size != config.size { snapNextLayout = true }
+        if new.size != config.size { CrabView.setUnit(new.size.unit) }
+    }
+
+    private func rescan() {
+        let r = Discovery.scan()
+        discovered = r.records
+        tabTitles = r.titles
+    }
+
+    /// 自定义名的 key：优先按终端窗格（/clear 后仍保留），否则按会话
+    func aliasKey(_ crab: Crab) -> String { crab.record.terminal?.paneKey ?? crab.id }
+
+    private func displayName(for crab: Crab) -> String {
+        if let a = config.aliases[aliasKey(crab)], !a.isEmpty { return a }
+        if let raw = crab.record.terminal?.itermSessionId, let uuid = raw.split(separator: ":").last,
+           let title = tabTitles[String(uuid)] { return title }
+        return crab.record.projectName
+    }
+
+    /// 按队伍顺序排好的螃蟹（菜单栏列表用）
+    var orderedCrabs: [Crab] {
+        crabs.values.sorted { ($0.record.startedAt ?? 0, $0.id) < ($1.record.startedAt ?? 0, $1.id) }
+    }
+
+    private static func mtime(_ url: URL) -> Date? {
+        (try? FileManager.default.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date
+    }
+
+    // MARK: 状态同步
+
+    private func sync() {
+        var records = store.load()
+        let now = Date().timeIntervalSince1970
+
+        // 清理：进程已死 / 没 pid 且 12h 没动静
+        records.removeAll { r in
+            let dead = r.pid.map { !processAlive($0) } ?? (now - r.updatedAt > 12 * 3600)
+            if dead { store.remove(r.sessionId) }
+            return dead
+        }
+        // hook 拿不到终端信息的会话（如在 claude 子进程里跑的会话）：沿父进程链找到发现的 claude，继承它的标签页
+        let discoveredByPid = Dictionary(discovered.compactMap { d in d.pid.map { ($0, d) } }, uniquingKeysWith: { a, _ in a })
+        for i in records.indices where records[i].terminal?.paneKey == nil {
+            guard let pid = records[i].pid,
+                  let d = ([pid] + Discovery.ancestors(of: pid)).lazy.compactMap({ discoveredByPid[$0] }).first else { continue }
+            records[i].terminal = d.terminal
+        }
+        // 同一个终端窗格只保留最新的会话（/clear、重开 claude）
+        var byPane: [String: SessionRecord] = [:]
+        for r in records {
+            guard let key = r.terminal?.paneKey else { continue }
+            if let old = byPane[key] {
+                let (keep, drop) = r.updatedAt >= old.updatedAt ? (r, old) : (old, r)
+                byPane[key] = keep
+                store.remove(drop.sessionId)
+                records.removeAll { $0.sessionId == drop.sessionId }
+            } else {
+                byPane[key] = r
+            }
+        }
+        // 还没触发过 hook 的会话：用进程发现补上（同一窗格已有真实记录就跳过）
+        let realPids = Set(records.compactMap(\.pid))
+        for d in discovered where !realPids.contains(d.pid ?? -1) {
+            if let key = d.terminal?.paneKey, byPane[key] != nil { continue }
+            records.append(d)
+        }
+        if demo { records += Demo.records(now: now) }
+
+        let ids = Set(records.map(\.sessionId))
+        for (id, crab) in crabs where !ids.contains(id) {
+            send(away: crab)
+        }
+        for r in records {
+            if let crab = crabs[r.sessionId] {
+                if crab.update(r) { alert(crab) }
+            } else if !r.sessionId.hasPrefix(Discovery.prefix), let key = r.terminal?.paneKey,
+                      let placeholder = crabs.values.first(where: {
+                          $0.id.hasPrefix(Discovery.prefix) && $0.record.terminal?.paneKey == key }) {
+                crabs[placeholder.id] = nil
+                if placeholder.adopt(r) { alert(placeholder) }
+                crabs[r.sessionId] = placeholder
+            } else {
+                // 从队尾方向的屏幕外走进来
+                let L = geometry?.length ?? 1000
+                let startT = config.anchor == .start ? -CrabView.localSize.width : L + CrabView.localSize.width
+                let crab = Crab(record: r, startT: startT)
+                crab.seenKey = r.crabState == .done ? r.stateKey : nil  // 启动时已完成的不再闹
+                crab.onActivate = { [weak self] in self?.activate($0) }
+                crab.onDismiss = { [weak self] in self?.dismiss($0) }
+                crab.onDrop = { [weak self] crab, p in self?.drop(crab, at: p) }
+                crab.onRename = { [weak self] in self?.rename($0) }
+                crabs[r.sessionId] = crab
+            }
+        }
+        for crab in crabs.values { crab.displayName = displayName(for: crab) }
+    }
+
+    /// 按会话开始时间排队，最早的离对齐点最近
+    private func layout(_ geo: EdgeGeometry) {
+        let ordered = orderedCrabs
+        let n = CGFloat(ordered.count), L = geo.length
+        for (i, crab) in ordered.enumerated() {
+            let k = CGFloat(i)
+            switch config.anchor {
+            case .start: crab.homeT = margin + config.offset + k * spacing
+            case .end: crab.homeT = L - margin - config.offset - k * spacing
+            case .center: crab.homeT = L / 2 + config.offset + (k - (n - 1) / 2) * spacing
+            }
+            if snapNextLayout { crab.t = crab.homeT }
+        }
+        snapNextLayout = false
+    }
+
+    // MARK: 交互
+
+    func activate(_ crab: Crab) {
+        crab.markSeen()
+        guard let t = crab.record.terminal, let adapter = Terminals.adapter(for: t) else { return NSSound.beep() }
+        if !adapter.focus(t) { NSSound.beep() }
+    }
+
+    func rename(_ crab: Crab) {
+        let alert = NSAlert()
+        alert.messageText = "给这只 Clawd 起个名字"
+        alert.informativeText = "留空则恢复默认（终端标签标题或项目名）。"
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
+        field.stringValue = config.aliases[aliasKey(crab)] ?? crab.displayName
+        alert.accessoryView = field
+        alert.addButton(withTitle: "确定")
+        alert.addButton(withTitle: "取消")
+        NSApp.activate(ignoringOtherApps: true)
+        alert.window.initialFirstResponder = field
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        var c = config
+        let name = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        c.aliases[aliasKey(crab)] = name.isEmpty ? nil : name
+        apply(c)
+        crab.displayName = displayName(for: crab)
+    }
+
+    private func dismiss(_ crab: Crab) {
+        store.remove(crab.id)
+        send(away: crab)
+    }
+
+    /// 拖到哪条边、哪个位置，整排就搬过去
+    private func drop(_ crab: Crab, at p: NSPoint) {
+        let target = NSScreen.screens.first { $0.frame.contains(p) } ?? screen ?? NSScreen.screens[0]
+        let (edge, anchor, offset) = EdgeGeometry.placement(for: p, in: target.visibleFrame, margin: margin)
+        var c = config
+        c.edge = edge
+        c.anchor = anchor
+        c.offset = offset
+        c.screen = target == NSScreen.screens.first ? nil : target.localizedName
+        apply(c)
+        // 立刻按新配置排队（换边/换屏时其他螃蟹直接瞬移），被拖的那只从放下的位置走回队伍
+        if let geo = geometry {
+            layout(geo)
+            crab.t = min(max(geo.t(of: p), 0), geo.length)
+        }
+    }
+
+    /// 播放离场动画后关闭
+    private func send(away crab: Crab) {
+        crabs[crab.id] = nil
+        crab.leave(now: CACurrentMediaTime())
+        leaving.append(crab)
+    }
+
+    /// 新进入"跑完了/要处理"：如果你正看着那个会话就直接已读，否则响一声
+    private func alert(_ crab: Crab) {
+        if let t = crab.record.terminal, Terminals.adapter(for: t)?.isFocused(t) == true {
+            crab.markSeen()
+            return
+        }
+        // 短回合：不响、不弹气泡（Clawd 照样蹦）。"要你处理"不受此限制
+        if crab.record.crabState == .done, let d = crab.record.turnDuration, d < config.minTurnSeconds {
+            crab.quiet()
+            return
+        }
+        // 提示音冷却 10 秒，避免几个会话同时结束时连响
+        guard config.sound, !crab.id.hasPrefix(Demo.prefix), Date().timeIntervalSince(lastSoundAt) > 10 else { return }
+        lastSoundAt = Date()
+        NSSound(named: crab.record.crabState == .done ? "Glass" : "Funk")?.play()
+    }
+
+    /// 你自己切到那个 iTerm 会话时，自动把对应螃蟹标记已读
+    private func autoMarkSeenIfLooking() {
+        let pending = crabs.values.filter { $0.unseen && ($0.look == .hopping || $0.look == .shaking) }
+        guard !pending.isEmpty, frontmostBundleId() == ITerm2Adapter.bundleId,
+              let current = ITerm2Adapter.currentSessionId() else { return }
+        for crab in pending where crab.record.terminal?.itermSessionId?.hasSuffix(current) == true {
+            crab.markSeen()
+        }
+    }
+}
+
+// MARK: - 入口
+
+let crabsHome = ProcessInfo.processInfo.environment["CRABS_HOME"].map { URL(fileURLWithPath: $0) }
+    ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".claude/crabs")
+
+let args = CommandLine.arguments
+if let i = args.firstIndex(of: "--preview"), i + 1 < args.count {
+    renderPreview(to: URL(fileURLWithPath: args[i + 1]))
+    exit(0)
+}
+if let i = args.firstIndex(of: "--preview-edges"), i + 1 < args.count {
+    renderEdgePreview(to: URL(fileURLWithPath: args[i + 1]))
+    exit(0)
+}
+if args.contains("--discover") {   // 调试：打印发现到的空闲 claude 会话
+    let res = Discovery.scan()
+    for r in res.records.sorted(by: { ($0.startedAt ?? 0) < ($1.startedAt ?? 0) }) {
+        let uuid = r.terminal?.itermSessionId ?? "-"
+        print(r.pid ?? 0, uuid, r.cwd ?? "-", res.titles[uuid].map { "「\($0)」" } ?? "")
+    }
+    exit(0)
+}
+if let i = args.firstIndex(of: "--make-icon"), i + 1 < args.count {
+    renderIconSet(to: URL(fileURLWithPath: args[i + 1]))
+    exit(0)
+}
+
+// 单实例
+if let bid = Bundle.main.bundleIdentifier,
+   NSRunningApplication.runningApplications(withBundleIdentifier: bid).count > 1 {
+    exit(0)
+}
+
+try? FileManager.default.createDirectory(at: crabsHome, withIntermediateDirectories: true)
+let app = NSApplication.shared
+app.setActivationPolicy(.accessory)
+let delegate = AppDelegate(home: crabsHome)
+app.delegate = delegate
+app.run()
