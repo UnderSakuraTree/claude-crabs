@@ -10,7 +10,8 @@ Start a few long tasks, go do something else — the Clawd that hops is the one 
 - **One crab per session** — run eight Claude Code sessions, get eight Clawds, each labelled with the conversation topic Claude Code writes into the tab title
 - **Shows what it's doing** — thinking, running Bash, editing files, reading/searching, browsing, MCP tools, subagents, compacting
 - **Never misses "your turn"** — permission prompts, `AskUserQuestion`, plan approval and MCP elicitation all turn the crab red with a sound
-- **Click to jump** to the exact iTerm2 tab; hover for the last reply, elapsed time and first prompt
+- **Tell them apart at a glance** — each Clawd wears a colored name tag with its working folder (worktree name if it's in one); sessions on screen get distinct colors
+- **Click to jump** to the exact iTerm2 tab; hover for name, state and elapsed time
 - **Native, tiny, no Electron** — a ~2 MB Swift/AppKit app plus one bash hook; nothing leaves your machine
 
 ## Requirements
@@ -61,7 +62,8 @@ If you're already looking at that tab when a turn ends, the Clawd stays quiet an
 - **Drag** any Clawd to any edge of any display to move the whole row there. On the left/right edges they climb the wall; on the top edge they hang upside down.
 - **Menu bar Clawd**:
   - every session (state, elapsed time), click to jump
-  - edge, alignment, offset, display, size (S/M/L)
+  - edge, alignment, offset, display, size (slider 50–200 % plus presets)
+  - language: follow system / 中文 / English
   - sound (with a 10 s cooldown), "don't alert for turns shorter than N s" (default 20 s)
   - demo mode: 5 fake Clawds cycling through every state, handy for trying it out
 
@@ -73,7 +75,7 @@ Settings live in `~/.claude/crabs/config.json` and are picked up within a second
 
 ```json
 { "edge": "bottom", "anchor": "end", "offset": 0, "screen": null, "sound": true,
-  "size": "medium", "minTurnSeconds": 20, "aliases": {} }
+  "size": 3.2, "minTurnSeconds": 20, "aliases": {}, "language": "system" }
 ```
 
 ## How it works
@@ -133,7 +135,7 @@ This removes only Crabs' own entries from `~/.claude/settings.json` (it backs th
 
 ## Notes
 
-- The UI text is currently Chinese. Localization PRs are welcome.
+- The UI is available in Chinese and English (menu bar → Language). Hook-generated activity details are still Chinese.
 - Release builds are ad-hoc signed, not notarized. `install.sh` clears the quarantine flag for you.
 
 ## Credits

@@ -10,7 +10,8 @@
 - **一个会话一只**：开 8 个 Claude Code 会话就有 8 只 Clawd。每只用 Claude Code 写进标签页标题的对话主题当名字
 - **看得出在干什么**：思考、跑 Bash、改文件、读文件和搜索、联网、MCP 工具、子代理、压缩上下文，各有对应的动画
 - **轮到你时不会漏**：授权请求、`AskUserQuestion` 提问、确认计划、MCP 要你输入，都会让 Clawd 变红并响提示音
-- **点一下就跳过去**：精确跳到对应的 iTerm2 标签页。鼠标停在上面可以看最后一句回复、耗时和第一个问题
+- **一眼认出是哪个会话**：每只 Clawd 脚下有彩色名牌，写着它所在的文件夹（在 worktree 里就是 worktree 名）；同时在场的会话颜色互不相同
+- **点一下就跳过去**：精确跳到对应的 iTerm2 标签页。鼠标停在上面可以看名字、状态和耗时
 - **原生实现，体积小，不用 Electron**：一个约 2 MB 的 Swift/AppKit 应用加一个 bash hook，数据不出本机
 
 ## 系统要求
@@ -67,7 +68,8 @@ cd claude-crabs
 - **拖动**任意一只 Clawd 到任意显示器的任意一条边，整排就搬过去。在左右两边时会竖着爬墙，在顶边时会倒挂。
 - **菜单栏里的 Clawd 图标**：
   - 列出所有会话（状态、耗时），点一下跳过去
-  - 位置、对齐、偏移、显示器、大小（小/中/大）
+  - 位置、对齐、偏移、显示器、大小（滑块 50%–200% 无极调节，另有常用档位）
+  - 语言：跟随系统 / 中文 / English
   - 提示音（10 秒冷却）、"短回合不提醒"（默认短于 20 秒不响）
   - 演示模式：5 只假 Clawd 轮流切换所有状态，适合先看看效果
 
@@ -79,7 +81,7 @@ cd claude-crabs
 
 ```json
 { "edge": "bottom", "anchor": "end", "offset": 0, "screen": null, "sound": true,
-  "size": "medium", "minTurnSeconds": 20, "aliases": {} }
+  "size": 3.2, "minTurnSeconds": 20, "aliases": {}, "language": "system" }
 ```
 
 ## 工作原理
@@ -141,7 +143,7 @@ build/Crabs.app/Contents/MacOS/Crabs --discover               # 列出在 iTerm2
 
 ## 说明
 
-- 目前界面文字是中文，欢迎提交多语言的 PR。
+- 界面支持中文和英文（菜单栏 → Language / 语言）。hook 生成的活动描述目前仍是中文。
 - Release 里的构建是临时签名，没有经过 Apple 公证。`install.sh` 会帮你去掉下载文件的隔离标记。
 
 ## 致谢

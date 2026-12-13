@@ -16,8 +16,24 @@ enum Look {
 /// 在"本地坐标"（脚朝下）里画 Clawd，再按所在的边旋转
 final class CrabView: NSView {
     static let badgeSize: CGFloat = 16
-    /// 脚底离屏幕边的距离（给 GIF 里脚下的影子/道具留一点空间）
-    static let baseline: CGFloat = 4
+    /// 名牌字号：跟着螃蟹大小缩放（中号约 8pt）
+    static var tagFontSize: CGFloat { min(max(Sprites.unit * 2.5, 7), 12) }
+    /// 脚下名牌的高度
+    static var tagHeight: CGFloat { ceil(tagFontSize + 5) }
+    /// 脚底离屏幕边的距离（脚下放名牌，再给 GIF 里的影子/道具留一点空间）
+    static var baseline: CGFloat { 2 + tagHeight + 3 }
+
+    /// 名牌配色：由 AppDelegate 按会话分配，同时在场的螃蟹尽量不撞色
+    static let palette: [NSColor] = [
+        NSColor(srgbRed: 0.85, green: 0.33, blue: 0.31, alpha: 1),   // 红
+        NSColor(srgbRed: 0.93, green: 0.55, blue: 0.20, alpha: 1),   // 橙
+        NSColor(srgbRed: 0.78, green: 0.62, blue: 0.10, alpha: 1),   // 金
+        NSColor(srgbRed: 0.30, green: 0.66, blue: 0.36, alpha: 1),   // 绿
+        NSColor(srgbRed: 0.16, green: 0.62, blue: 0.62, alpha: 1),   // 青
+        NSColor(srgbRed: 0.26, green: 0.52, blue: 0.86, alpha: 1),   // 蓝
+        NSColor(srgbRed: 0.53, green: 0.40, blue: 0.85, alpha: 1),   // 紫
+        NSColor(srgbRed: 0.84, green: 0.38, blue: 0.64, alpha: 1),   // 粉
+    ]
 
     /// 本地尺寸（横边时就是窗口尺寸；竖边时宽高互换）
     static var localSize: CGSize = computeLocalSize()
@@ -44,6 +60,11 @@ final class CrabView: NSView {
     var anim: SpriteAnim?
     var image: CGImage?
     var badge: (color: NSColor, symbol: String)?
+    /// 水平镜像（走路动画只有朝左的版本，往右走时翻过来）
+    var mirrored = false
+    /// 脚下名牌（文件夹名），nil 不画
+    var nameTag: String? { didSet { if nameTag != oldValue { needsDisplay = true } } }
+    var tagColor: NSColor = palette[0] { didSet { if tagColor != oldValue { needsDisplay = true } } }
 
     var onClick: (() -> Void)?
     var onMenu: ((NSEvent) -> NSMenu?)?
@@ -72,8 +93,14 @@ final class CrabView: NSView {
         ctx.saveGState()
         ctx.concatenate(toView)
         ctx.interpolationQuality = .none
+        if mirrored {   // 绕身体中线左右翻转
+            ctx.translateBy(x: Self.localSize.width, y: 0)
+            ctx.scaleBy(x: -1, y: 1)
+        }
         ctx.draw(image, in: Sprites.drawRect(anim, centerX: Self.localSize.width / 2, baseline: Self.baseline))
         ctx.restoreGState()
+
+        if let nameTag, !nameTag.isEmpty { drawTag(nameTag, in: ctx) }
 
         // 徽章不旋转：放在身体"头顶"方向
         guard let badge else { return }
@@ -89,6 +116,41 @@ final class CrabView: NSView {
             .font: NSFont.systemFont(ofSize: 11, weight: .heavy), .foregroundColor: NSColor.white])
         let sz = str.size()
         str.draw(at: NSPoint(x: r.midX - sz.width / 2, y: r.midY - sz.height / 2))
+    }
+
+    /// 脚下的彩色名牌。位置跟着边旋转，但文字始终保持可读（顶边不倒着写，竖边沿边竖排）
+    private func drawTag(_ text: String, in ctx: CGContext) {
+        let font = NSFont.systemFont(ofSize: Self.tagFontSize, weight: .semibold, width: .condensed)
+        let attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: NSColor.white]
+        // 不超过一个排队间距（20 单位，留 2pt 缝），免得和邻居的名牌叠在一起；用窄体字多塞几个字
+        let padX: CGFloat = 3, maxW = min(Self.localSize.width - 2, Sprites.unit * 20 - 2)
+        func fits(_ t: String) -> Bool { (t as NSString).size(withAttributes: attrs).width + padX * 2 <= maxW }
+        // 放不下就从尾部删字，直到"剩下的 + …"放得下
+        var s = text
+        if !fits(s) {
+            while s.count > 1, !fits(s + "…") { s.removeLast() }
+            s += "…"
+        }
+        let str = NSAttributedString(string: s, attributes: attrs)
+        let sz = str.size()
+        let w = min(maxW, ceil(sz.width) + padX * 2), h = Self.tagHeight
+
+        // 名牌中心（本地坐标：身体正下方、贴近屏幕边）→ 视图坐标
+        let center = CGPoint(x: Self.localSize.width / 2, y: 2 + h / 2).applying(toView)
+        let angle: CGFloat
+        switch edge {
+        case .bottom, .top: angle = 0
+        case .left: angle = .pi / 2
+        case .right: angle = -.pi / 2
+        }
+        ctx.saveGState()
+        ctx.translateBy(x: center.x, y: center.y)
+        ctx.rotate(by: angle)
+        let r = CGRect(x: -w / 2, y: -h / 2, width: w, height: h)
+        tagColor.withAlphaComponent(0.9).setFill()
+        NSBezierPath(roundedRect: r, xRadius: h / 2, yRadius: h / 2).fill()
+        str.draw(at: NSPoint(x: -sz.width / 2, y: -sz.height / 2 + 0.5))
+        ctx.restoreGState()
     }
 
     override func hitTest(_ point: NSPoint) -> NSView? {

@@ -5,19 +5,19 @@ enum Edge: String, Codable, CaseIterable {
 
     var label: String {
         switch self {
-        case .bottom: return "底部"
-        case .top: return "顶部（倒挂）"
-        case .left: return "左侧（爬墙）"
-        case .right: return "右侧（爬墙）"
+        case .bottom: return tr("底部", "Bottom")
+        case .top: return tr("顶部（倒挂）", "Top (upside down)")
+        case .left: return tr("左侧（爬墙）", "Left (wall climb)")
+        case .right: return tr("右侧（爬墙）", "Right (wall climb)")
         }
     }
     var vertical: Bool { self == .left || self == .right }
 }
 
+/// 旧版的三档大小（只用来读旧配置，以及当作默认值）
 enum CrabSize: String, Codable, CaseIterable {
     case small, medium, large
 
-    var label: String { ["small": "小", "medium": "中", "large": "大"][rawValue]! }
     /// 一个 Clawd 像素对应的屏幕点数
     var unit: CGFloat { [CrabSize.small: 2.4, .medium: 3.2, .large: 4.2][self]! }
 }
@@ -27,9 +27,9 @@ enum Anchor: String, Codable, CaseIterable {
 
     func label(for edge: Edge) -> String {
         switch self {
-        case .start: return edge.vertical ? "靠上" : "靠左"
-        case .center: return "居中"
-        case .end: return edge.vertical ? "靠下" : "靠右"
+        case .start: return edge.vertical ? tr("靠上", "Top") : tr("靠左", "Left")
+        case .center: return tr("居中", "Center")
+        case .end: return edge.vertical ? tr("靠下", "Bottom") : tr("靠右", "Right")
         }
     }
 }
@@ -43,11 +43,15 @@ struct Config: Codable, Equatable {
     /// 显示器名称（NSScreen.localizedName），nil = 主显示器
     var screen: String?
     var sound: Bool = true
-    var size: CrabSize = .medium
+    /// 大小：一个 Clawd 像素对应的屏幕点数，连续可调（中号 = 3.2）
+    var size: CGFloat = CrabSize.medium.unit
+    static let sizeRange: ClosedRange<CGFloat> = 1.6...6.4
     /// 一轮短于这么多秒就不响、不弹气泡（Clawd 照样蹦）
     var minTurnSeconds: Double = 20
     /// 自定义名字：key 为终端窗格（paneKey）或 sessionId
     var aliases: [String: String] = [:]
+    /// 界面语言：跟随系统 / 中文 / English
+    var language: Language = .system
 
     init() {}
 
@@ -59,9 +63,14 @@ struct Config: Codable, Equatable {
         offset = (try? c.decodeIfPresent(CGFloat.self, forKey: .offset)) ?? d.offset
         screen = try? c.decodeIfPresent(String.self, forKey: .screen)
         sound = (try? c.decodeIfPresent(Bool.self, forKey: .sound)) ?? d.sound
-        size = (try? c.decodeIfPresent(CrabSize.self, forKey: .size)) ?? d.size
+        if let v = try? c.decodeIfPresent(CGFloat.self, forKey: .size) {
+            size = min(max(v, Self.sizeRange.lowerBound), Self.sizeRange.upperBound)
+        } else {
+            size = ((try? c.decodeIfPresent(CrabSize.self, forKey: .size)) ?? nil)?.unit ?? d.size  // 旧配置 "small"/"medium"/"large"
+        }
         minTurnSeconds = (try? c.decodeIfPresent(Double.self, forKey: .minTurnSeconds)) ?? d.minTurnSeconds
         aliases = (try? c.decodeIfPresent([String: String].self, forKey: .aliases)) ?? d.aliases
+        language = (try? c.decodeIfPresent(Language.self, forKey: .language)) ?? d.language
     }
 
     static func load(_ url: URL) -> Config {

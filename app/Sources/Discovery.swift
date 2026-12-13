@@ -34,7 +34,7 @@ enum Discovery {
             return SessionRecord(
                 sessionId: "\(prefix)\(pid)", cwd: cwd(pid), pid: pid,
                 updatedAt: 0, startedAt: start, state: "done", stateSince: 0,
-                detail: "空闲，等你输入", firstPrompt: nil, lastPrompt: nil,
+                detail: tr("空闲，等你输入", "Idle, waiting for input"), firstPrompt: nil, lastPrompt: nil,
                 terminal: TerminalInfo(program: "iTerm.app", itermSessionId: uuid,
                                        bundleId: ITerm2Adapter.bundleId, tmux: nil, tmuxPane: nil))
         }

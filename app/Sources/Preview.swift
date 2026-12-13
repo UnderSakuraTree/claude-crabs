@@ -64,13 +64,16 @@ func renderIconSet(to dir: URL) {
 
 /// `Crabs --preview-edges out.png`：同一帧在四条边上的样子（灰条 = 屏幕边），检查旋转方向
 func renderEdgePreview(to url: URL) {
-    let views: [NSView] = Edge.allCases.map { e in
+    let names = ["naughty_claude", "web", "a-very-long-project-name"]
+    let views: [NSView] = Edge.allCases.enumerated().map { i, e in
         let v = CrabView(frame: NSRect(origin: .zero, size: e.vertical
             ? CGSize(width: CrabView.localSize.height, height: CrabView.localSize.width) : CrabView.localSize))
         v.edge = e
         v.anim = Sprites.named("working-typing")
         v.image = v.anim?.frames[0]
         v.badge = (.systemRed, "!")
+        v.nameTag = names[i % names.count]
+        v.tagColor = CrabView.palette[i * 3 % CrabView.palette.count]
         return v
     }
     let gap: CGFloat = 20

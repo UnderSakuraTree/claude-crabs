@@ -12,7 +12,12 @@ final class Crab {
     var seenKey: String?
     var homeT: CGFloat = 0   // 沿边的目标位置（见 EdgeGeometry.t）
     var t: CGFloat           // 沿边的当前位置
+    /// 原地走动（溜达/归位）允许的范围，由 AppDelegate 按左右邻居的当前位置每帧设置，防止叠在一起
+    var lo: CGFloat = -.infinity
+    var hi: CGFloat = .infinity
     private var dir: CGFloat = 1
+    /// 最近一次移动的方向（沿边 t 的正负），用来决定走路动画朝哪边
+    private var moveDir: CGFloat = -1
     private var tick = 0
     private var hovering = false
     private var bubbleUntil: Date?
@@ -29,6 +34,8 @@ final class Crab {
 
     /// 显示名：自定义名 > 终端标签标题 > 项目目录名（由 AppDelegate 每次同步时设置）
     var displayName = ""
+    /// 名牌颜色（CrabView.palette 的下标），由 AppDelegate 分配
+    var colorIndex = 0
     var onActivate: ((Crab) -> Void)?
     var onDismiss: ((Crab) -> Void)?
     var onRename: ((Crab) -> Void)?
@@ -110,6 +117,11 @@ final class Crab {
         return now - leaveStart > max(d, 0.3)
     }
 
+    /// 往某个方向走一步会不会挤进邻居的身位（只拦"往里挤"，往外让开总是允许）
+    private func canMove(by step: CGFloat) -> Bool {
+        step > 0 ? t + step <= hi : t + step >= lo
+    }
+
     // MARK: 动画（20fps）
 
     func step(geo: EdgeGeometry, screen: NSScreen, now: Double) {
@@ -124,8 +136,13 @@ final class Crab {
         let dist = homeT - t
         var moving = false
         if !leaving, !dragging, abs(dist) > (wandering ? 24 : 0.5) {
-            t += (dist > 0 ? 1 : -1) * min(abs(dist) > 30 ? 4 : 1.5, abs(dist))
-            moving = true
+            let step = (dist > 0 ? 1 : -1) * min(abs(dist) > 30 ? 4 : 1.5, abs(dist))
+            // 远距离（进场/拖放后归队）直接穿过去；近处归位时别挤到邻居身上，等它让开
+            if abs(dist) > 30 || canMove(by: step) {
+                t += step
+                moveDir = step > 0 ? 1 : -1
+                moving = true
+            }
         }
 
         if leaving {
@@ -141,9 +158,13 @@ final class Crab {
                 }
                 // 只在"思考"时溜达，正在用工具/压缩时专心干活
                 if strolling && record.activity == "thinking" && !moving && !dragging {
-                    t += dir * 0.8
-                    if abs(t - homeT) > 20 { dir = t > homeT ? -1 : 1 }
-                    moving = true
+                    if canMove(by: dir * 0.8) {
+                        t += dir * 0.8
+                        moveDir = dir
+                        moving = true
+                    }
+                    // 走太远或碰到邻居就掉头
+                    if abs(t - homeT) > 20 || !canMove(by: dir * 0.8) { dir = t > homeT ? -1 : 1 }
                 }
                 name = Crab.workAnim(for: record)
                 // 工具刚失败：晕一下
@@ -177,6 +198,11 @@ final class Crab {
         view.anim = anim
         view.image = anim?.frame(at: now - animStart, loop: loop)
         view.badge = badge.map { (color: $0.0, symbol: $0.1) }
+        // 走路动画默认朝左（本地坐标 -x）。t 增大在底边/左边是本地 +x，在顶边/右边是本地 -x
+        let localDir = moveDir * (geo.edge == .top || geo.edge == .right ? -1 : 1)
+        view.mirrored = animName == Sprites.walking && localDir > 0
+        view.nameTag = leaving ? nil : record.projectName
+        view.tagColor = CrabView.palette[colorIndex % CrabView.palette.count]
         view.needsDisplay = true
 
         if view.edge != geo.edge { view.edge = geo.edge }
@@ -224,6 +250,11 @@ final class Crab {
 
     static func formatDuration(_ s: Double) -> String {
         let s = Int(max(0, s))
+        if Language.isEnglish {
+            if s < 60 { return "\(s)s" }
+            if s < 3600 { return "\(s / 60)m \(s % 60)s" }
+            return "\(s / 3600)h \(s % 3600 / 60)m"
+        }
         if s < 60 { return "\(s) 秒" }
         if s < 3600 { return "\(s / 60) 分 \(s % 60) 秒" }
         return "\(s / 3600) 小时 \(s % 3600 / 60) 分"
@@ -235,59 +266,54 @@ final class Crab {
         switch record.crabState {
         case .working, .attention:
             guard let s = record.turnStartedAt else { return "" }
-            return "已跑 " + Crab.formatDuration(now - s)
+            return tr("已跑 ", "Running ") + Crab.formatDuration(now - s)
         case .done, .error:
             var parts: [String] = []
-            if let d = record.turnDuration, d > 0 { parts.append("用时 " + Crab.formatDuration(d)) }
-            if let s = record.stateSince, s > 0 { parts.append("闲置 " + Crab.formatDuration(now - s)) }
+            if let d = record.turnDuration, d > 0 { parts.append(tr("用时 ", "Took ") + Crab.formatDuration(d)) }
+            if let s = record.stateSince, s > 0 { parts.append(tr("闲置 ", "Idle ") + Crab.formatDuration(now - s)) }
             return parts.joined(separator: " · ")
         case .idle:
             return ""
         }
     }
 
+    /// 气泡第一行用的短时间：干活/等你时"已跑多久"，跑完/出错时"用时多久"（没有就"闲置多久"）
+    private var shortTime: String {
+        let now = Date().timeIntervalSince1970
+        switch record.crabState {
+        case .working, .attention:
+            return record.turnStartedAt.map { tr("已跑 ", "Running ") + Crab.formatDuration(now - $0) } ?? ""
+        case .done, .error:
+            if let d = record.turnDuration, d > 0 { return tr("用时 ", "Took ") + Crab.formatDuration(d) }
+            return record.stateSince.map { tr("闲置 ", "Idle ") + Crab.formatDuration(now - $0) } ?? ""
+        case .idle:
+            return ""
+        }
+    }
+
+    /// 气泡只放三行：名字 / 状态 / 时间
     private func bubbleText() -> NSAttributedString {
-        func clip(_ s: String?, _ n: Int) -> String {
-            let t = (s ?? "").replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespaces)
-            return t.count > n ? String(t.prefix(n)) + "…" : t
-        }
-        let out = NSMutableAttributedString()
-        out.append(NSAttributedString(
-            string: "\(displayName.isEmpty ? record.projectName : displayName) · \(record.crabState.label)",
-            attributes: [.font: NSFont.systemFont(ofSize: 12, weight: .semibold), .foregroundColor: NSColor.white]))
-        var meta: [String] = []
-        if !displayName.isEmpty, displayName != record.projectName { meta.append(record.projectName) }
-        let ti = timeInfo
-        if !ti.isEmpty { meta.append(ti) }
-        if let n = record.subagents?.count, n > 0, record.crabState == .working { meta.append("\(n) 个子代理") }
-        if !meta.isEmpty {
-            out.append(NSAttributedString(
-                string: "\n" + meta.joined(separator: " · "),
-                attributes: [.font: NSFont.systemFont(ofSize: 10), .foregroundColor: NSColor(white: 0.7, alpha: 1)]))
-        }
-        let detail = clip(record.detail, 140)
-        if !detail.isEmpty {
-            out.append(NSAttributedString(
-                string: "\n" + detail,
-                attributes: [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor(white: 0.9, alpha: 1)]))
-        }
-        let prompt = clip(record.firstPrompt, 40)
-        if !prompt.isEmpty {
-            out.append(NSAttributedString(
-                string: "\n「\(prompt)」",
-                attributes: [.font: NSFont.systemFont(ofSize: 10), .foregroundColor: NSColor(white: 0.6, alpha: 1)]))
+        let name = displayName.isEmpty ? record.projectName : displayName
+        let out = NSMutableAttributedString(string: name, attributes: [
+            .font: NSFont.systemFont(ofSize: 12, weight: .semibold), .foregroundColor: NSColor.white])
+        out.append(NSAttributedString(string: "\n" + record.crabState.label, attributes: [
+            .font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor(white: 0.9, alpha: 1)]))
+        let time = shortTime
+        if !time.isEmpty {
+            out.append(NSAttributedString(string: "\n" + time, attributes: [
+                .font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor(white: 0.7, alpha: 1)]))
         }
         return out
     }
 
     private func makeMenu() -> NSMenu {
         let m = NSMenu()
-        m.addItem(ClosureMenuItem("跳到这个会话") { [weak self] in self.map { $0.onActivate?($0) } })
-        m.addItem(ClosureMenuItem("标记已读") { [weak self] in self?.markSeen() })
-        m.addItem(ClosureMenuItem("重命名…") { [weak self] in self.map { $0.onRename?($0) } })
-        m.addItem(ClosureMenuItem("赶走这只螃蟹") { [weak self] in self.map { $0.onDismiss?($0) } })
+        m.addItem(ClosureMenuItem(tr("跳到这个会话", "Go to this session")) { [weak self] in self.map { $0.onActivate?($0) } })
+        m.addItem(ClosureMenuItem(tr("标记已读", "Mark as read")) { [weak self] in self?.markSeen() })
+        m.addItem(ClosureMenuItem(tr("重命名…", "Rename…")) { [weak self] in self.map { $0.onRename?($0) } })
+        m.addItem(ClosureMenuItem(tr("赶走这只螃蟹", "Shoo this crab away")) { [weak self] in self.map { $0.onDismiss?($0) } })
         m.addItem(.separator())
-        m.addItem(ClosureMenuItem("退出 Crabs") { NSApp.terminate(nil) })
+        m.addItem(ClosureMenuItem(tr("退出 Crabs", "Quit Crabs")) { NSApp.terminate(nil) })
         return m
     }
 

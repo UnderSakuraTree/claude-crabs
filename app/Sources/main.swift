@@ -27,7 +27,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         configURL = home.appendingPathComponent("config.json")
         config = Config.load(configURL)
         configMTime = Self.mtime(configURL)
-        CrabView.setUnit(config.size.unit)
+        CrabView.setUnit(config.size)
+        Language.current = config.language
     }
 
     var screen: NSScreen? { config.targetScreen }
@@ -88,7 +89,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func willChange(to new: Config) {
         if new.edge != config.edge || new.screen != config.screen || new.size != config.size { snapNextLayout = true }
-        if new.size != config.size { CrabView.setUnit(new.size.unit) }
+        if new.size != config.size { CrabView.setUnit(new.size) }
+        Language.current = new.language
     }
 
     private func rescan() {
@@ -183,6 +185,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
         for crab in crabs.values { crab.displayName = displayName(for: crab) }
+        assignColors()
+    }
+
+    /// 名牌颜色按会话（终端窗格）分：已分过的保持不变；新来的优先挑在场螃蟹没用过的颜色，
+    /// 都用过了就挑用得最少的。所以同一个文件夹开的几个会话也是不同颜色
+    private var colorOf: [String: Int] = [:]
+    private func assignColors() {
+        let n = CrabView.palette.count
+        var used = [Int](repeating: 0, count: n)
+        var pending: [Crab] = []
+        for crab in orderedCrabs {
+            if let c = colorOf[aliasKey(crab)] { crab.colorIndex = c; used[c] += 1 } else { pending.append(crab) }
+        }
+        for crab in pending {
+            let c = used.indices.min { used[$0] < used[$1] }!
+            colorOf[aliasKey(crab)] = c
+            crab.colorIndex = c
+            used[c] += 1
+        }
+        // 已经离开的会话不再占着颜色
+        let live = Set(crabs.values.map(aliasKey))
+        colorOf = colorOf.filter { live.contains($0.key) }
     }
 
     /// 按会话开始时间排队，最早的离对齐点最近
@@ -199,6 +223,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if snapNextLayout { crab.t = crab.homeT }
         }
         snapNextLayout = false
+
+        // 按当前位置给每只螃蟹划出不碰到左右邻居的活动范围（身体宽 15 单位，留 1 单位缝）。
+        // 被拖着的、还在远处赶路的不算邻居，免得把别人卡住
+        let minGap = Sprites.unit * 16
+        let settled = ordered.filter { !$0.dragging && abs($0.homeT - $0.t) <= 30 }.sorted { $0.t < $1.t }
+        for c in ordered { c.lo = -.infinity; c.hi = .infinity }
+        for (i, c) in settled.enumerated() {
+            if i > 0 { c.lo = settled[i - 1].t + minGap }
+            if i + 1 < settled.count { c.hi = settled[i + 1].t - minGap }
+        }
     }
 
     // MARK: 交互
@@ -211,13 +245,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func rename(_ crab: Crab) {
         let alert = NSAlert()
-        alert.messageText = "给这只 Clawd 起个名字"
-        alert.informativeText = "留空则恢复默认（终端标签标题或项目名）。"
+        alert.messageText = tr("给这只 Clawd 起个名字", "Name this Clawd")
+        alert.informativeText = tr("留空则恢复默认（终端标签标题或项目名）。",
+                                   "Leave empty to use the default (terminal tab title or folder name).")
         let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
         field.stringValue = config.aliases[aliasKey(crab)] ?? crab.displayName
         alert.accessoryView = field
-        alert.addButton(withTitle: "确定")
-        alert.addButton(withTitle: "取消")
+        alert.addButton(withTitle: tr("确定", "OK"))
+        alert.addButton(withTitle: tr("取消", "Cancel"))
         NSApp.activate(ignoringOtherApps: true)
         alert.window.initialFirstResponder = field
         guard alert.runModal() == .alertFirstButtonReturn else { return }
