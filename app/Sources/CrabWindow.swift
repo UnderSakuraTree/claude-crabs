@@ -47,6 +47,12 @@ final class CrabView: NSView {
             half = max(half, -r.minX, r.maxX)
             up = max(up, r.maxY, Sprites.bodyRect(a, centerX: 0, baseline: 0).maxY + badgeSize + 6)
         }
+        for agent in Agent.allCases {   // 图集的格子四周有空白，只要身体和徽章放得下就行
+            guard let a = Pet.of(agent)?.anim(.idle) else { continue }
+            let r = Sprites.drawRect(a, centerX: 0, baseline: 0)
+            half = max(half, -r.minX, r.maxX)
+            up = max(up, r.maxY, Sprites.bodyRect(a, centerX: 0, baseline: 0).maxY + badgeSize + 6)
+        }
         return CGSize(width: ceil(half * 2), height: ceil(up + baseline))
     }
 
@@ -64,6 +70,8 @@ final class CrabView: NSView {
     var mirrored = false
     /// 脚下名牌（文件夹名），nil 不画
     var nameTag: String? { didSet { if nameTag != oldValue { needsDisplay = true } } }
+    /// 名牌文字前的小符号（SF Symbols 名），标明会话不在普通终端里
+    var tagSymbol: String? { didSet { if tagSymbol != oldValue { needsDisplay = true } } }
     var tagColor: NSColor = palette[0] { didSet { if tagColor != oldValue { needsDisplay = true } } }
 
     var onClick: (() -> Void)?
@@ -92,7 +100,7 @@ final class CrabView: NSView {
         guard let ctx = NSGraphicsContext.current?.cgContext, let anim, let image else { return }
         ctx.saveGState()
         ctx.concatenate(toView)
-        ctx.interpolationQuality = .none
+        ctx.interpolationQuality = anim.smooth ? .high : .none
         if mirrored {   // 绕身体中线左右翻转
             ctx.translateBy(x: Self.localSize.width, y: 0)
             ctx.scaleBy(x: -1, y: 1)
@@ -123,7 +131,9 @@ final class CrabView: NSView {
         let font = NSFont.systemFont(ofSize: Self.tagFontSize, weight: .semibold, width: .condensed)
         let attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: NSColor.white]
         // 不超过一个排队间距（20 单位，留 2pt 缝），免得和邻居的名牌叠在一起；用窄体字多塞几个字
-        let padX: CGFloat = 3, maxW = min(Self.localSize.width - 2, Sprites.unit * 20 - 2)
+        let icon = tagSymbol.flatMap { Self.symbol($0, size: Self.tagFontSize - 1) }
+        let iconW = icon.map { ceil($0.size.width) + 2 } ?? 0
+        let padX: CGFloat = 3, full = min(Self.localSize.width - 2, Sprites.unit * 20 - 2), maxW = full - iconW
         func fits(_ t: String) -> Bool { (t as NSString).size(withAttributes: attrs).width + padX * 2 <= maxW }
         // 放不下就从尾部删字，直到"剩下的 + …"放得下
         var s = text
@@ -133,7 +143,7 @@ final class CrabView: NSView {
         }
         let str = NSAttributedString(string: s, attributes: attrs)
         let sz = str.size()
-        let w = min(maxW, ceil(sz.width) + padX * 2), h = Self.tagHeight
+        let w = min(maxW, ceil(sz.width) + padX * 2) + iconW, h = Self.tagHeight
 
         // 名牌中心（本地坐标：身体正下方、贴近屏幕边）→ 视图坐标
         let center = CGPoint(x: Self.localSize.width / 2, y: 2 + h / 2).applying(toView)
@@ -149,8 +159,14 @@ final class CrabView: NSView {
         let r = CGRect(x: -w / 2, y: -h / 2, width: w, height: h)
         tagColor.withAlphaComponent(0.9).setFill()
         NSBezierPath(roundedRect: r, xRadius: h / 2, yRadius: h / 2).fill()
-        str.draw(at: NSPoint(x: -sz.width / 2, y: -sz.height / 2 + 0.5))
+        icon?.draw(at: NSPoint(x: -w / 2 + padX, y: -icon!.size.height / 2), from: .zero, operation: .sourceOver, fraction: 1)
+        str.draw(at: NSPoint(x: (iconW - sz.width) / 2, y: -sz.height / 2 + 0.5))
         ctx.restoreGState()
+    }
+
+    private static func symbol(_ name: String, size: CGFloat) -> NSImage? {
+        let conf = NSImage.SymbolConfiguration(pointSize: size, weight: .bold).applying(.init(paletteColors: [.white]))
+        return NSImage(systemSymbolName: name, accessibilityDescription: nil)?.withSymbolConfiguration(conf)
     }
 
     override func hitTest(_ point: NSPoint) -> NSView? {
@@ -234,17 +250,7 @@ final class Bubble {
         let w = min(Self.maxWidth, ceil(fit.width)) + pad * 2
         let h = ceil(fit.height) + pad * 2
         label.frame = NSRect(x: pad, y: pad, width: w - pad * 2, height: h - pad * 2)
-        let vf = screen.visibleFrame
-        var x: CGFloat, y: CGFloat
-        switch edge {
-        case .bottom: x = anchor.midX - w / 2; y = anchor.maxY + 4
-        case .top: x = anchor.midX - w / 2; y = anchor.minY - h - 4
-        case .left: x = anchor.maxX + 4; y = anchor.midY - h / 2
-        case .right: x = anchor.minX - w - 4; y = anchor.midY - h / 2
-        }
-        x = max(vf.minX + 4, min(x, vf.maxX - w - 4))
-        y = max(vf.minY + 4, min(y, vf.maxY - h - 4))
-        panel.setFrame(NSRect(x: x, y: y, width: w, height: h), display: true)
+        panel.setFrame(floatingFrame(size: CGSize(width: w, height: h), beside: anchor, edge: edge, on: screen), display: true)
         panel.orderFrontRegardless()
     }
 

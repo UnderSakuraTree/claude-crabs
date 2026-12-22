@@ -1,6 +1,6 @@
 import AppKit
 
-/// 一只螃蟹 = 一个 Claude Code 会话
+/// 一只螃蟹 = 一个会话（Claude Code 是 Clawd，其他 CLI 是各自的吉祥物）
 final class Crab {
     private(set) var id: String
     private(set) var record: SessionRecord
@@ -21,6 +21,15 @@ final class Crab {
     private var tick = 0
     private var hovering = false
     private var bubbleUntil: Date?
+
+    /// 这个会话正等着回话的授权请求（由 AppDelegate 每次同步时设置）
+    private(set) var approvals: [ApprovalRequest] = []
+    private var approvalPanel: ApprovalPanel?
+    /// 在这之前自动显示授权面板；之后鼠标移到螃蟹上才显示
+    private var approvalUntil = Date.distantPast
+    /// 鼠标从螃蟹移到面板的路上，面板先别收
+    private var approvalLinger = Date.distantPast
+    var onAnswer: ((Crab, ApprovalRequest, Approvals.Answer) -> Void)?
 
     // 动画
     private var animName = ""
@@ -93,6 +102,15 @@ final class Crab {
         return update(rec)
     }
 
+    /// autoShow：有新请求时自动弹出面板（你正看着那个会话时不弹）
+    func setApprovals(_ list: [ApprovalRequest], autoShow: () -> Bool) {
+        guard list != approvals else { return }
+        let fresh = list.contains { r in !approvals.contains(r) }
+        approvals = list
+        if fresh, autoShow() { approvalUntil = Date().addingTimeInterval(20) }
+        if list.isEmpty { approvalPanel?.hide() }
+    }
+
     /// 不弹自动气泡（短回合）
     func quiet() { bubbleUntil = nil }
 
@@ -108,13 +126,15 @@ final class Crab {
         leaveStart = now
         hovering = false
         bubble.hide()
+        approvalPanel?.hide()
         panel.ignoresMouseEvents = true
     }
 
     func finishedLeaving(now: Double) -> Bool {
         guard leaving else { return false }
-        let d = Sprites.named(Sprites.leaving)?.duration ?? 0
-        return now - leaveStart > max(d, 0.3)
+        // Clawd 的离场动画自己会走出画面；其他吉祥物是挥手，挥两下再消失
+        let d = Sprites.anim(Sprites.leaving, record.agentKind)?.duration ?? 0
+        return now - leaveStart > max(record.agentKind == .claude ? d : d * 2, 0.3)
     }
 
     /// 往某个方向走一步会不会挤进邻居的身位（只拦"往里挤"，往外让开总是允许）
@@ -147,7 +167,7 @@ final class Crab {
 
         if leaving {
             name = Sprites.leaving
-            loop = false
+            loop = record.agentKind != .claude
         } else {
             switch look {
             case .walking:
@@ -194,14 +214,16 @@ final class Crab {
             animName = name
             animStart = now
         }
-        let anim = Sprites.named(animName) ?? Sprites.named(Sprites.base)
+        // 走路动画默认朝左（本地坐标 -x）。t 增大在底边/左边是本地 +x，在顶边/右边是本地 -x
+        let localDir = moveDir * (geo.edge == .top || geo.edge == .right ? -1 : 1)
+        let agent = record.agentKind
+        let anim = Sprites.anim(animName, agent, right: localDir > 0) ?? Sprites.named(Sprites.base)
         view.anim = anim
         view.image = anim?.frame(at: now - animStart, loop: loop)
         view.badge = badge.map { (color: $0.0, symbol: $0.1) }
-        // 走路动画默认朝左（本地坐标 -x）。t 增大在底边/左边是本地 +x，在顶边/右边是本地 -x
-        let localDir = moveDir * (geo.edge == .top || geo.edge == .right ? -1 : 1)
-        view.mirrored = animName == Sprites.walking && localDir > 0
+        view.mirrored = agent == .claude && animName == Sprites.walking && localDir > 0   // 图集里有朝右的，不用翻
         view.nameTag = leaving ? nil : record.projectName
+        view.tagSymbol = record.surfaceKind.symbol
         view.tagColor = CrabView.palette[colorIndex % CrabView.palette.count]
         view.needsDisplay = true
 
@@ -222,9 +244,33 @@ final class Crab {
             if inside { bubbleUntil = nil }
         }
 
+        if showApproval(beside: body, edge: geo.edge, on: screen) {
+            if bubble.isVisible { bubble.hide() }
+            return
+        }
         let wantBubble = !leaving && !dragging && (hovering || (bubbleUntil.map { $0 > Date() } ?? false))
         if wantBubble { bubble.show(bubbleText(), beside: body, edge: geo.edge, on: screen) }
         else if bubble.isVisible { bubble.hide() }
+    }
+
+    /// 有授权请求时，用授权面板代替气泡。返回 true = 面板正显示着
+    private func showApproval(beside body: NSRect, edge: Edge, on screen: NSScreen) -> Bool {
+        guard !leaving, !dragging, let r = approvals.first else { return false }
+        let now = Date()
+        let overPanel = approvalPanel.map { $0.isVisible && $0.frame.insetBy(dx: -6, dy: -6).contains(NSEvent.mouseLocation) } ?? false
+        if hovering || overPanel { approvalLinger = now.addingTimeInterval(0.8) }
+        guard now < approvalUntil || now < approvalLinger else {
+            approvalPanel?.hide()
+            return false
+        }
+        if approvalPanel == nil {
+            let p = ApprovalPanel()
+            p.onAnswer = { [weak self] r, a in self.map { $0.onAnswer?($0, r, a) } }
+            approvalPanel = p
+        }
+        approvalPanel?.show(r, name: displayName.isEmpty ? record.projectName : displayName,
+                            more: approvals.count - 1, beside: body, edge: edge, on: screen)
+        return true
     }
 
     // MARK: 文案 & 菜单
@@ -291,12 +337,20 @@ final class Crab {
         }
     }
 
+    /// "干活中"；不是普通的 Claude 终端会话就标明来源："Grok · 后台 · 干活中"
+    var stateLine: String {
+        var parts: [String] = []
+        if record.agentKind != .claude { parts.append(record.agentKind.label) }
+        if record.surfaceKind != .terminal { parts.append(record.surfaceKind.label) }
+        return (parts + [record.crabState.label]).joined(separator: " · ")
+    }
+
     /// 气泡只放三行：名字 / 状态 / 时间
     private func bubbleText() -> NSAttributedString {
         let name = displayName.isEmpty ? record.projectName : displayName
         let out = NSMutableAttributedString(string: name, attributes: [
             .font: NSFont.systemFont(ofSize: 12, weight: .semibold), .foregroundColor: NSColor.white])
-        out.append(NSAttributedString(string: "\n" + record.crabState.label, attributes: [
+        out.append(NSAttributedString(string: "\n" + stateLine, attributes: [
             .font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor(white: 0.9, alpha: 1)]))
         let time = shortTime
         if !time.isEmpty {
@@ -319,6 +373,7 @@ final class Crab {
 
     func close() {
         bubble.close()
+        approvalPanel?.close()
         panel.close()
     }
 }

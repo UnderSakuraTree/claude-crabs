@@ -8,7 +8,7 @@ STAGE=$(mktemp -d)/Crabs-$VERSION
 mkdir -p "$STAGE/hooks"
 cp -R build/Crabs.app "$STAGE/"
 cp install.sh uninstall.sh README.md README.zh-CN.md LICENSE "$STAGE/"
-cp hooks/crab-hook.sh "$STAGE/hooks/"
+cp hooks/*.sh "$STAGE/hooks/"
 mkdir -p dist
 rm -f "dist/Crabs-$VERSION.zip"
 (cd "$(dirname "$STAGE")" && ditto -c -k --keepParent "Crabs-$VERSION" "$OLDPWD/dist/Crabs-$VERSION.zip")

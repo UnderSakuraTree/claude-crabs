@@ -42,6 +42,46 @@ enum CrabState: String {
     }
 }
 
+/// 会话是哪家的 CLI
+enum Agent: String, CaseIterable {
+    case claude, codex, grok, agy
+
+    var label: String {
+        switch self {
+        case .claude: return "Claude"
+        case .codex: return "Codex"
+        case .grok: return "Grok"
+        case .agy: return "Antigravity"
+        }
+    }
+}
+
+/// 会话跑在哪
+enum Surface: String, CaseIterable {
+    case terminal, background, app, ide, headless
+
+    var label: String {
+        switch self {
+        case .terminal: return tr("终端", "Terminal")
+        case .background: return tr("后台", "Background")
+        case .app: return tr("桌面 App", "Desktop app")
+        case .ide: return tr("编辑器", "Editor")
+        case .headless: return tr("脚本调用", "Headless")
+        }
+    }
+
+    /// 名牌上的小符号（SF Symbols）；普通终端会话不标
+    var symbol: String? {
+        switch self {
+        case .terminal: return nil
+        case .background: return "moon.fill"
+        case .app: return "macwindow"
+        case .ide: return "curlybraces"
+        case .headless: return "gearshape.fill"
+        }
+    }
+}
+
 /// hook 采集到的终端环境，用来决定"点一下跳去哪"
 struct TerminalInfo: Decodable, Equatable {
     var program: String?
@@ -49,11 +89,20 @@ struct TerminalInfo: Decodable, Equatable {
     var bundleId: String?
     var tmux: String?
     var tmuxPane: String?
+    var weztermPane: String?
+    var weztermSocket: String?
+    var kittyWindow: String?
+    var kittyListen: String?
+    /// 下面两项 hook 写在会话记录的顶层，用 SessionRecord.target 取时才填进来
+    var tty: String?
+    var cwd: String?
 
     /// 同一个终端窗格的唯一标识，用于同一窗格里新会话顶掉旧会话
     var paneKey: String? {
         if let s = itermSessionId, !s.isEmpty { return "iterm:" + (s.split(separator: ":").last.map(String.init) ?? s) }
         if let p = tmuxPane, !p.isEmpty, let t = tmux, !t.isEmpty { return "tmux:\(t)#\(p)" }
+        if let p = weztermPane, !p.isEmpty { return "wezterm:\(weztermSocket ?? "")#\(p)" }
+        if let w = kittyWindow, !w.isEmpty { return "kitty:\(kittyListen ?? "")#\(w)" }
         return nil
     }
 }
@@ -78,12 +127,36 @@ struct SessionRecord: Decodable, Equatable {
     var turnStartedAt: Double?
     var turnDuration: Double?
     var lastFailureAt: Double?
+    /// 旧版 hook 写的文件没有这几项
+    var agent: String?
+    var surface: String?
+    var tty: String?
+    var event: String?
+
+    var agentKind: Agent { Agent(rawValue: agent ?? "") ?? .claude }
+    var surfaceKind: Surface { Surface(rawValue: surface ?? "") ?? .terminal }
+
+    /// 所在的终端窗格：同一窗格里新会话顶掉旧会话。脚本调用的会话只是借了别人的终端环境，不算占着窗格
+    var paneKey: String? {
+        if surfaceKind == .headless { return nil }
+        if let k = terminal?.paneKey { return k }
+        if surfaceKind == .terminal, let tty, !tty.isEmpty { return "tty:" + tty }
+        return nil
+    }
+
+    /// 交给终端适配层的完整信息
+    var target: TerminalInfo? {
+        guard var t = terminal else { return nil }
+        t.tty = tty
+        t.cwd = cwd
+        return t
+    }
 
     var crabState: CrabState { CrabState(rawValue: state ?? "") ?? .idle }
 
     /// 文件夹名：会话当前目录的最后一段（进了 worktree 就是 worktree 名）
     var projectName: String {
-        guard let cwd, !cwd.isEmpty else { return "claude" }
+        guard let cwd, !cwd.isEmpty else { return agentKind.label }
         return URL(fileURLWithPath: cwd).lastPathComponent
     }
 

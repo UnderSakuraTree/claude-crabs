@@ -103,3 +103,43 @@ func renderEdgePreview(to url: URL) {
     NSGraphicsContext.restoreGraphicsState()
     try? rep.representation(using: .png, properties: [:])?.write(to: url)
 }
+
+/// `Crabs --preview-pets out.png`：四家吉祥物的主要动作和授权面板，检查相互的大小、脚底位置和名牌
+func renderPetPreview(to url: URL) {
+    let names = [Sprites.idle, Sprites.walking, "working-building", "working-debugger", Sprites.happy, Sprites.alert, Sprites.dizzy]
+    let size = CrabView.localSize
+    let sample = ApprovalRequest(sessionId: "s", agent: "codex", hookPid: 0, createdAt: 0, tool: "Bash",
+                                 command: "rm -rf build && make release\necho done", filePath: nil,
+                                 reason: "Clean the build directory and rebuild", input: "{}")
+    let panel = ApprovalPanel().snapshot(sample, name: "web", more: 1)
+    let W = size.width * CGFloat(names.count) + 360, H = size.height * CGFloat(Agent.allCases.count)
+    let rep = bitmap(Int(W) * 2, Int(H) * 2)
+    rep.size = NSSize(width: W, height: H)
+    NSGraphicsContext.saveGraphicsState()
+    NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+    let ctx = NSGraphicsContext.current!.cgContext
+    NSColor(white: 0.93, alpha: 1).setFill()
+    NSRect(x: 0, y: 0, width: W, height: H).fill()
+    let surfaces = Surface.allCases
+    for (row, agent) in Agent.allCases.enumerated() {
+        for (col, name) in names.enumerated() {
+            let v = CrabView(frame: NSRect(origin: .zero, size: size))
+            v.anim = Sprites.anim(name, agent, right: true)
+            v.image = v.anim.map { $0.frame(at: $0.duration * 0.4) }
+            v.mirrored = agent == .claude && name == Sprites.walking
+            v.nameTag = "my-project"
+            v.tagSymbol = surfaces[col % surfaces.count].symbol
+            v.tagColor = CrabView.palette[(row * 2 + col) % CrabView.palette.count]
+            if name == Sprites.happy { v.badge = (.systemGreen, "✓") }
+            if name == Sprites.alert { v.badge = (.systemRed, "!") }
+            ctx.saveGState()
+            ctx.translateBy(x: CGFloat(col) * size.width, y: H - CGFloat(row + 1) * size.height)
+            v.draw(v.bounds)
+            ctx.restoreGState()
+        }
+        Sprites.icon(agent)?.draw(in: NSRect(x: W - 350 + CGFloat(row) * 30, y: 8, width: Sprites.icon(agent)!.size.width, height: 16))
+    }
+    if let panel { panel.draw(in: NSRect(x: W - 350, y: H - panel.size.height - 10, width: panel.size.width, height: panel.size.height)) }
+    NSGraphicsContext.restoreGraphicsState()
+    try? rep.representation(using: .png, properties: [:])?.write(to: url)
+}

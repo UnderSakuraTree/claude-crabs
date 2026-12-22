@@ -16,6 +16,9 @@ final class SpriteAnim {
     let bodyMinX: CGFloat
     let bodyMaxX: CGFloat
 
+    /// Clawd 是硬边像素画，放大时不插值；其他吉祥物的图精细得多，缩小显示要平滑
+    var smooth = false
+
     var canvas: CGSize { CGSize(width: frames[0].width, height: frames[0].height) }
 
     init?(url: URL) {
@@ -45,6 +48,21 @@ final class SpriteAnim {
         bodyTopY = m.topY
         bodyMinX = m.minX
         bodyMaxX = m.maxX
+    }
+
+    /// 图集里的一行（见 Pets.swift），大小和位置由外面算好
+    init(name: String, frames: [CGImage], delays: [Double], unitPx: CGFloat, body: CGRect) {
+        self.name = name
+        self.frames = frames
+        self.delays = delays
+        duration = delays.reduce(0, +)
+        self.unitPx = unitPx
+        bodyCenterX = body.midX
+        feetY = body.minY
+        bodyTopY = body.maxY
+        bodyMinX = body.minX
+        bodyMaxX = body.maxX
+        smooth = true
     }
 
     func frame(at t: Double, loop: Bool = true) -> CGImage {

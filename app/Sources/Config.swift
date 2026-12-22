@@ -1,5 +1,9 @@
 import AppKit
 
+/// 状态目录，默认 ~/.claude/crabs
+let crabsHome = ProcessInfo.processInfo.environment["CRABS_HOME"].map { URL(fileURLWithPath: $0) }
+    ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".claude/crabs")
+
 enum Edge: String, Codable, CaseIterable {
     case bottom, top, left, right
 
@@ -52,8 +56,17 @@ struct Config: Codable, Equatable {
     var aliases: [String: String] = [:]
     /// 界面语言：跟随系统 / 中文 / English
     var language: Language = .system
+    /// 不显示的 CLI / 会话来源（Agent、Surface 的 rawValue）。脚本调用（claude -p、codex exec…）来去匆匆，默认不显示
+    var hiddenAgents: Set<String> = []
+    var hiddenSurfaces: Set<String> = [Surface.headless.rawValue]
+    /// 在螃蟹上直接允许 / 拒绝授权
+    var approvals: Bool = true
 
     init() {}
+
+    func shows(_ r: SessionRecord) -> Bool {
+        !hiddenAgents.contains(r.agentKind.rawValue) && !hiddenSurfaces.contains(r.surfaceKind.rawValue)
+    }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -71,6 +84,9 @@ struct Config: Codable, Equatable {
         minTurnSeconds = (try? c.decodeIfPresent(Double.self, forKey: .minTurnSeconds)) ?? d.minTurnSeconds
         aliases = (try? c.decodeIfPresent([String: String].self, forKey: .aliases)) ?? d.aliases
         language = (try? c.decodeIfPresent(Language.self, forKey: .language)) ?? d.language
+        hiddenAgents = (try? c.decodeIfPresent(Set<String>.self, forKey: .hiddenAgents)) ?? d.hiddenAgents
+        hiddenSurfaces = (try? c.decodeIfPresent(Set<String>.self, forKey: .hiddenSurfaces)) ?? d.hiddenSurfaces
+        approvals = (try? c.decodeIfPresent(Bool.self, forKey: .approvals)) ?? d.approvals
     }
 
     static func load(_ url: URL) -> Config {

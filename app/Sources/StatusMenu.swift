@@ -20,15 +20,45 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         m.removeAllItems()
         let c = app.config
         let crabs = app.orderedCrabs
-        m.addItem(disabled(crabs.isEmpty ? tr("没有 Claude 会话", "No Claude sessions")
+        m.addItem(disabled(crabs.isEmpty ? tr("没有会话", "No sessions")
                                  : tr("\(crabs.count) 个会话 · 点击跳转", "\(crabs.count) session\(crabs.count == 1 ? "" : "s") · click to jump")))
         for crab in crabs {
             let time = crab.timeInfo
-            let title = "\(Self.emoji(crab.look))  \(crab.displayName)　\(crab.record.crabState.label)\(time.isEmpty ? "" : " · " + time)"
+            let title = "\(Self.emoji(crab.look))  \(crab.displayName)　\(crab.stateLine)\(time.isEmpty ? "" : " · " + time)"
             let i = ClosureMenuItem(title) { [unowned app] in app.activate(crab) }
+            i.image = Sprites.icon(crab.record.agentKind)
             i.toolTip = [crab.record.projectName, crab.record.detail ?? ""].filter { !$0.isEmpty }.joined(separator: "\n")
             m.addItem(i)
         }
+        let accounts = app.usage.load()
+        if !accounts.isEmpty {
+            m.addItem(.separator())
+            m.addItem(disabled(tr("已用额度", "Usage")))
+            for a in accounts {
+                let i = disabled(UsageStore.describe(a))
+                i.image = Agent(rawValue: a.agent).flatMap { Sprites.icon($0) }
+                i.toolTip = tr("更新于 ", "Updated ") + Crab.formatDuration(Date().timeIntervalSince1970 - a.updatedAt) + tr("前", " ago")
+                m.addItem(i)
+            }
+        }
+        m.addItem(.separator())
+
+        m.addItem(submenu(tr("显示哪些会话", "Show sessions from"), Agent.allCases.map { a in
+            let i = check(a.label, !c.hiddenAgents.contains(a.rawValue)) { [unowned app] in
+                var n = app.config; n.hiddenAgents.formSymmetricDifference([a.rawValue]); app.apply(n)
+            }
+            i.image = Sprites.icon(a)
+            return i
+        } + [.separator()] + Surface.allCases.map { s in
+            let i = check(s.label, !c.hiddenSurfaces.contains(s.rawValue)) { [unowned app] in
+                var n = app.config; n.hiddenSurfaces.formSymmetricDifference([s.rawValue]); app.apply(n)
+            }
+            i.image = s.symbol.flatMap { NSImage(systemSymbolName: $0, accessibilityDescription: nil) }
+            return i
+        }))
+        m.addItem(check(tr("在螃蟹上直接授权（Claude、Codex）", "Approve permissions from the crab (Claude, Codex)"), c.approvals) { [unowned app] in
+            var n = app.config; n.approvals.toggle(); app.apply(n)
+        })
         m.addItem(.separator())
 
         m.addItem(submenu(tr("位置", "Edge"), Edge.allCases.map { e in
@@ -68,7 +98,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
                 var n = app.config; n.minTurnSeconds = sec; app.apply(n)
             }
         }))
-        m.addItem(check(tr("演示模式（5 只假 Clawd 轮流切换状态）", "Demo mode (5 fake Clawds cycling states)"), app.demo) { [unowned app] in app.demo.toggle() })
+        m.addItem(check(tr("演示模式（5 只假的轮流切换状态）", "Demo mode (5 fake sessions cycling states)"), app.demo) { [unowned app] in app.demo.toggle() })
         m.addItem(submenu("Language / 语言", Language.allCases.map { l in
             check(l.label, c.language == l) { [unowned app] in var n = app.config; n.language = l; app.apply(n) }
         }))
@@ -179,7 +209,9 @@ enum Demo {
             return SessionRecord(
                 sessionId: "\(prefix)\(i)", cwd: "/demo/demo-project-\(i + 1)", pid: getpid(),
                 updatedAt: now, startedAt: Double(i), state: state, stateSince: Double(cycle * 6),
-                detail: detail, firstPrompt: "Demo session \(i + 1)", lastPrompt: nil, terminal: nil)
+                detail: detail, firstPrompt: "Demo session \(i + 1)",
+                agent: [Agent.claude, .codex, .grok, .agy, .claude][i].rawValue,
+                surface: [Surface.terminal, .terminal, .background, .terminal, .app][i].rawValue)
         }
     }
 }

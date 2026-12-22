@@ -9,6 +9,7 @@ rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp app/Info.plist "$APP/Contents/Info.plist"
 cp -R app/Resources/clawd "$APP/Contents/Resources/clawd"
+cp -R app/Resources/pets "$APP/Contents/Resources/pets"
 
 compile() {  # compile <arch> <output>
   swiftc -O -swift-version 5 -target "$1-apple-macos13.0" -o "$2" app/Sources/*.swift
