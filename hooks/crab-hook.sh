@@ -34,16 +34,29 @@ if [ -f "$file" ]; then
   jq -e . >/dev/null <<<"$prev" || prev='{}'
 fi
 
-# 找 claude 主进程 pid（只在第一次记录），供 App 判断会话是否还活着
+# 找 claude 主进程 pid（只在第一次记录），供 App 判断会话是否还活着。
+# 后台会话（/background、claude --bg）的进程链是 daemon → bg-pty-host → 会话进程，会话进程名是
+# "claude bg-spare" 或 ".../claude/versions/x.y.z"。这两种都得认，否则会一路找到常驻的 daemon，会话结束了也清不掉
 pid=$(jq -r '.pid // empty' <<<"$prev")
 if [ -z "$pid" ]; then
   p=$PPID
   for _ in 1 2 3 4 5 6; do
     [ -n "$p" ] && [ "$p" -gt 1 ] 2>/dev/null || break
     comm=$(ps -o comm= -p "$p")
-    case "$comm" in */claude|claude) pid=$p; break ;; esac
+    case "$comm" in */claude|claude|"claude "*|*/claude/versions/*) pid=$p; break ;; esac
     p=$(ps -o ppid= -p "$p" | tr -d ' ')
   done
+
+  # 后台会话真正干活了才显示：daemon 会预热空白会话，/background 也会留下没人用的副本，它们同样触发 SessionStart
+  if [ -n "$pid" ]; then
+    case "$(ps -o args= -p "$pid"; ps -o args= -p "$(ps -o ppid= -p "$pid" | tr -d ' ')")" in
+      *bg-pty-host*)
+        case "$event" in
+          UserPromptSubmit|PreToolUse|PermissionRequest|Elicitation|Stop|StopFailure) ;;
+          *) exit 0 ;;
+        esac ;;
+    esac
+  fi
   [ -n "$pid" ] || pid=$PPID
 fi
 
@@ -155,10 +168,10 @@ jq -c -n \
 ' >"$tmp" && mv -f "$tmp" "$file"
 rm -f "$tmp"
 
-# 按需拉起 Crabs.app（只在会话开始/提问时检查，避免拖慢工具调用）
+# 按需拉起 Crabs.app（只在会话开始/提问时检查，避免拖慢工具调用）。不想自动启动：touch ~/.claude/crabs/no-autostart
 case "$event" in
   SessionStart|UserPromptSubmit)
-    if ! pgrep -xq Crabs; then
+    if [ ! -e "$CRABS_HOME/no-autostart" ] && ! pgrep -xq Crabs; then
       app="${CRABS_APP:-$HOME/Applications/Crabs.app}"
       [ -d "$app" ] && open -g "$app"
     fi

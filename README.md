@@ -34,7 +34,7 @@ cd claude-crabs
 
 **From a release** — download `Crabs-x.y.z.zip` from [Releases](https://github.com/UnderSakuraTree/claude-crabs/releases), unzip, and run `./install.sh` inside the folder.
 
-`install.sh` copies `Crabs.app` to `~/Applications`, the hook to `~/.claude/crabs/bin/`, and **appends** hook entries to `~/.claude/settings.json` (a timestamped backup is written first; your existing hooks are left alone). Running sessions show up within seconds; new sessions appear as soon as they start. You never need to launch the app yourself — the hook starts it when a session begins.
+`install.sh` copies `Crabs.app` to `~/Applications`, the hook to `~/.claude/crabs/bin/`, and **appends** hook entries to `~/.claude/settings.json` (a timestamped backup is written first; your existing hooks are left alone). Running sessions show up within seconds; new sessions appear as soon as they start. You never need to launch the app yourself — the hook starts it when a session begins or you send a prompt. To turn that off, run `touch ~/.claude/crabs/no-autostart` and open `~/Applications/Crabs.app` yourself when you want it; delete the file to turn it back on.
 
 The first time you click a Clawd, macOS asks whether Crabs may control iTerm2. Allow it (System Settings → Privacy & Security → Automation if you missed it).
 
@@ -88,6 +88,7 @@ iTerm2 tabs + claude processes ──scan every 5 s──▶   Crabs.app ──�
 
 - `hooks/crab-hook.sh` turns hook events into a small JSON state file per session (~40 ms, never writes to stdout, always exits 0).
 - `Crabs.app` watches that folder, removes sessions whose `claude` process has exited, and also scans iTerm2 tabs for `claude` processes. That scan is how sessions that were already running before Crabs started still get a Clawd.
+- Background sessions (`/background`, `claude --bg`) get a Clawd once they actually do something. Blank sessions that Claude Code's daemon keeps warm, and background copies you never prompted, stay hidden. While a tab is showing a background session, the two share one Clawd.
 - The Clawd GIFs are measured at load time (Clawd "pixel" = leg width) so every animation renders at the same scale with feet on the same line — drop in your own GIFs and they'll fit.
 
 ```
@@ -100,6 +101,7 @@ app/Sources/
   StatusMenu.swift     menu bar item, session list, demo mode
   CrabWindow.swift     sprite view (rotation, drag), click-through panels, bubble
   Discovery.swift      finds running claude processes (libproc + iTerm2 ttys)
+  Background.swift     merges a tab with the background session it is showing
   Terminals.swift      terminal adapters
   Store.swift, Model.swift
 ```

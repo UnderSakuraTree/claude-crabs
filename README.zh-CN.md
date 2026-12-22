@@ -40,7 +40,7 @@ cd claude-crabs
 - 把 hook 脚本放到 `~/.claude/crabs/bin/`
 - 在 `~/.claude/settings.json` 里**追加** hook 条目。改之前会先备份一份带时间戳的副本，你原有的 hook 不会被动到
 
-已经在跑的会话几秒内就会出现，新开的会话一启动就出现。不需要手动打开 App，会话开始时 hook 会自动把它拉起来。
+已经在跑的会话几秒内就会出现，新开的会话一启动就出现。不需要手动打开 App，会话开始或你发消息时，hook 会自动把它拉起来。不想让它自动启动，就运行 `touch ~/.claude/crabs/no-autostart`，要用时自己打开 `~/Applications/Crabs.app`；删掉这个文件就恢复自动启动。
 
 第一次点 Clawd 时，macOS 会询问是否允许 Crabs 控制 iTerm2，选允许。如果错过了，可以到"系统设置 → 隐私与安全性 → 自动化"里打开。
 
@@ -94,6 +94,7 @@ iTerm2 标签页 + claude 进程 ──每 5 秒扫描──▶   Crabs.app ─�
 
 - `hooks/crab-hook.sh` 把 hook 事件转成每个会话一个的小 JSON 状态文件。每次调用约 40 毫秒，从不往 stdout 输出，总是返回 0。
 - `Crabs.app` 监视这个目录，claude 进程退出的会话会被自动清理。它还会扫描 iTerm2 标签页里在跑的 claude 进程，所以在 Crabs 启动之前就已经开着的会话也会有 Clawd。
+- 后台会话（`/background`、`claude --bg`）真正开始干活后才会有 Clawd。Claude Code 的 daemon 预热的空白会话，以及转到后台后没再用过的副本，都不会显示。标签页正看着某个后台会话时，两者只算一只。
 - 加载 GIF 时会自动测出 Clawd 的"像素单位"（也就是腿的宽度），让所有动画显示成同样大小、脚踩在同一条线上。你自己放进去的 GIF 也会自动适配。
 
 ```
@@ -106,6 +107,7 @@ app/Sources/
   StatusMenu.swift     菜单栏图标、会话列表、演示模式
   CrabWindow.swift     Clawd 视图（旋转、拖拽）、点击穿透的悬浮窗、气泡
   Discovery.swift      扫描在跑的 claude 进程（libproc + iTerm2 的 tty）
+  Background.swift     把标签页和它正在看的后台会话合并成一只
   Terminals.swift      终端适配层
   Store.swift, Model.swift
 ```

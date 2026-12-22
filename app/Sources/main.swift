@@ -137,6 +137,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                   let d = ([pid] + Discovery.ancestors(of: pid)).lazy.compactMap({ discoveredByPid[$0] }).first else { continue }
             records[i].terminal = d.terminal
         }
+        // 标签页正看着后台会话：只留后台会话那只，并让它认得这个标签页
+        records = Background.merge(records, discovered: discovered, titles: tabTitles)
         // 同一个终端窗格只保留最新的会话（/clear、重开 claude）
         var byPane: [String: SessionRecord] = [:]
         for r in records {
@@ -334,11 +336,18 @@ if let i = args.firstIndex(of: "--preview-edges"), i + 1 < args.count {
     renderEdgePreview(to: URL(fileURLWithPath: args[i + 1]))
     exit(0)
 }
-if args.contains("--discover") {   // 调试：打印发现到的空闲 claude 会话
+if args.contains("--discover") {   // 调试：打印发现到的空闲 claude 会话，以及哪些状态文件会显示
     let res = Discovery.scan()
     for r in res.records.sorted(by: { ($0.startedAt ?? 0) < ($1.startedAt ?? 0) }) {
         let uuid = r.terminal?.itermSessionId ?? "-"
         print(r.pid ?? 0, uuid, r.cwd ?? "-", res.titles[uuid].map { "「\($0)」" } ?? "")
+    }
+    print("-- 状态文件（合并标签页和后台会话之后）")
+    let stored = SessionStore(dir: crabsHome.appendingPathComponent("sessions")).load()
+    let shown = Background.merge(stored, discovered: res.records, titles: res.titles)
+    for r in stored {
+        let s = shown.first { $0.sessionId == r.sessionId }
+        print(s == nil ? "隐藏" : "显示", r.sessionId.prefix(8), r.pid ?? 0, r.projectName, s?.terminal?.paneKey ?? "-")
     }
     exit(0)
 }
