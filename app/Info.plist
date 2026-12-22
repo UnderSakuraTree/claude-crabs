@@ -7,8 +7,8 @@
     <key>CFBundleName</key><string>Crabs</string>
     <key>CFBundleExecutable</key><string>Crabs</string>
     <key>CFBundlePackageType</key><string>APPL</string>
-    <key>CFBundleShortVersionString</key><string>1.0.0</string>
-    <key>CFBundleVersion</key><string>1</string>
+    <key>CFBundleShortVersionString</key><string>1.1.0</string>
+    <key>CFBundleVersion</key><string>2</string>
     <key>LSMinimumSystemVersion</key><string>13.0</string>
     <key>LSUIElement</key><true/>
     <key>NSAppleEventsUsageDescription</key><string>点击螃蟹时切换到对应的终端标签页，并判断你是不是正看着它。</string>
