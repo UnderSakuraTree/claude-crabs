@@ -7,6 +7,7 @@ mode="${1:?usage: setup.sh add|remove}"
 BIN="$HOME/.claude/crabs/bin"
 HOOK="$BIN/crab-hook.sh"
 USAGE="$BIN/crab-usage.sh"
+STAMP=$(date +%Y%m%d%H%M%S)
 
 # save <文件> <新内容>：备份后整体替换；软链接写到它指向的文件，不把链接换成普通文件
 save() {
@@ -14,7 +15,8 @@ save() {
   if [ -L "$f" ]; then f=$(readlink -f "$f"); fi
   if [ -f "$f" ] && [ "$(jq -S . "$f")" = "$(jq -S . <<<"$new")" ]; then return; fi
   mkdir -p "$(dirname "$f")"
-  [ -f "$f" ] && cp -p "$f" "$f.bak.$(date +%Y%m%d%H%M%S)"
+  # 一次运行里同一个文件可能改两回，只留最初的那份
+  if [ -f "$f" ] && [ ! -e "$f.bak.$STAMP" ]; then cp -p "$f" "$f.bak.$STAMP"; fi
   tmp=$(mktemp "$f.XXXXXX")
   jq . <<<"$new" >"$tmp"
   [ -f "$f" ] && chmod "$(stat -f %Lp "$f")" "$tmp"

@@ -94,6 +94,13 @@ ok "App 中途退出：放行给终端" "$(cat "$CRABS_HOME/out5")" ""
 j='{"rate_limits":{"five_hour":{"used_percentage":31,"resets_at":1900000000},"seven_day":{"used_percentage":28,"resets_at":1900500000}}}'
 ok "状态栏默认不显示东西" "$(echo "$j" | CLAUDE_CONFIG_DIR=/x/work hooks/crab-usage.sh)" ""
 ok "Claude 额度分账号" "$(jq -c '[.account,.windows[].used]' "$CRABS_HOME/usage/claude-work.json")" '["work",31,28]'
+u() { printf '{"transcript_path":"%s","rate_limits":{"five_hour":{"used_percentage":%s,"resets_at":%s}}}' "$1" "$2" "$3" | CLAUDE_CONFIG_DIR=/x/home hooks/crab-usage.sh; jq -c '.windows[0].used' "$CRABS_HOME/usage/claude-home.json"; }
+touch "$CRABS_HOME/new.jsonl"; touch -t 202001010000 "$CRABS_HOME/idle.jsonl"
+ok "额度：正常更新" "$(u "$CRABS_HOME/new.jsonl" 60 1900000000)" 60
+ok "额度：闲置会话的旧数字不算" "$(u "$CRABS_HOME/idle.jsonl" 10 1900000000)$(u "$CRABS_HOME/idle.jsonl" 90 1800000000)" 6060
+ok "额度：同一周期不会变少" "$(u "$CRABS_HOME/new.jsonl" 55 1900000003)" 60
+ok "额度：新周期从头算" "$(u "$CRABS_HOME/new.jsonl" 2 1900018000)" 2
+rm -f "$CRABS_HOME/usage/claude-home.json"
 ok "保留自己的状态栏" "$(echo '{"a":1}' | hooks/crab-usage.sh jq .a)" 1
 ok "没有额度就不写" "$(ls "$CRABS_HOME/usage" | tr '\n' ' ')" "claude-work.json codex.json "
 exit $fails

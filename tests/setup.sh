@@ -16,6 +16,7 @@ echo '{"other":{"Stop":[]}}' >"$HOME/.gemini/config/hooks.json"
 S="$HOME/.claude/settings.json"
 
 hooks/setup.sh add >/dev/null
+ok "备份的是改之前的内容" "$(cat "$HOME"/real/settings.json.bak.*)" "$(cat "$HOME/before.json")"
 ok "软链接还是软链接" "$([ -L "$S" ] && echo yes)" yes
 ok "授权超时改长，且只有一条" "$(jq -c --arg h "$H" '[.hooks.PermissionRequest[].hooks[] | select(.command==$h) | .timeout]' "$S")" "[600]"
 ok "用户自己的 hook 还在" "$(jq -c '[.hooks[][].hooks[].command | select(. == "mine.sh" or . == "guard.sh")] | sort' "$S")" '["guard.sh","mine.sh"]'
